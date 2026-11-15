@@ -81,6 +81,11 @@ _ds() {
                 mapfile -t COMPREPLY < <(compgen -d -- "$cur")
             fi
             ;;
+        harvest)
+            if ((COMP_CWORD == 2)); then
+                mapfile -t COMPREPLY < <(compgen -W "--no-cache" -- "$cur")
+            fi
+            ;;
         pot)
             if ((COMP_CWORD == 2)); then
                 mapfile -t COMPREPLY < <(compgen -c -- "$cur")

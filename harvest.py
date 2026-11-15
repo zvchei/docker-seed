@@ -12,6 +12,7 @@ Steps:
   5. Run `docker-compose build`
 """
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -105,13 +106,16 @@ def ensure_env() -> None:
 # ---------------------------------------------------------------------------
 
 
-def docker_build() -> None:
+def docker_build(no_cache: bool = False) -> None:
     print()
     dc = shutil.which("docker-compose")
     if dc is None:
         print(f"{YELLOW}⚠{RESET} `docker-compose` is not installed or not in PATH.")
         sys.exit(1)
-    subprocess.run([dc, "build"], check=True)
+    cmd = [dc, "build"]
+    if no_cache:
+        cmd.append("--no-cache")
+    subprocess.run(cmd, check=True)
 
 
 # ---------------------------------------------------------------------------
@@ -120,6 +124,17 @@ def docker_build() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog=sys.argv[0],
+        description="Regenerate docker-compose.yaml and build the DockerSeed stack.",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="build images without using the Docker build cache",
+    )
+    args = parser.parse_args()
+
     print("Starting build...")
 
     sync_common()
@@ -130,7 +145,7 @@ def main() -> None:
 
     ensure_env()
 
-    docker_build()
+    docker_build(no_cache=args.no_cache)
 
 
 if __name__ == "__main__":
