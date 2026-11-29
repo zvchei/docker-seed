@@ -8,5 +8,9 @@
     },
     "volumes": {
         "ssh_agent": ".ssh/agent"
-    }
+    },
+    "env_vars": {
+        "SSH_AUTH_SOCK": "/home/${CONTAINER_USER}/.ssh/agent/sock"
+    },
+    "entrypoint": ["sh", "-c", "ssh-agent-ensure; exec \"$@\"", "--"]
 }
