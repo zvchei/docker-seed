@@ -51,8 +51,11 @@ Examples (import; reverse the args to export):
   # Directory as directory — contents of ./dir become volume path dir/
   {prog} ./dir service:volume:dir
 
-  # Directory into directory — trailing / places ./dir inside as dest/dir/
+  # Directory into directory — places ./dir inside as dest/dir/
   {prog} ./dir service:volume:dest/
+
+  # Directory contents into directory — source / selects dest/ itself
+  {prog} ./dir/ service:volume:dest/
 
   # File as file — copy/rename to an exact path
   {prog} ./file.ext service:volume:file.ext
@@ -66,15 +69,17 @@ Examples (import; reverse the args to export):
   {prog} service:volume:file.ext ./path/to/other.ext
   {prog} service:volume:file.ext ./dest/
 
-  # Export directory into directory — creates ./dest/dir/
+  # Export directory or its contents into directory
   {prog} service:volume:dir ./dest/
+  {prog} service:volume:dir/ ./dest/
 
 For files: if the destination exists as a directory (or is the volume root), or
 ends with /, the file is placed inside it under the same basename; otherwise the
 path is the destination file (parents are created as needed). For directories:
-a destination ending with / receives the source directory under its own name;
-otherwise the source's contents become the destination path. --force skips the
-overwrite prompt.
+a destination ending with / receives the source directory under its own name,
+unless the source also ends with /. Otherwise, the source's contents become the
+destination path. An existing resolved target is replaced, not merged;
+--force skips the overwrite prompt.
 """
 
 
@@ -335,20 +340,24 @@ def resolve_import_file_rel(rel: str, basename: str, *, dest_is_dir: bool) -> st
     return rel
 
 
-def resolve_import_dir_rel(rel: str, basename: str, *, dest_is_dir: bool) -> str:
+def resolve_import_dir_rel(
+    rel: str, basename: str, *, dest_is_dir: bool, source_has_slash: bool
+) -> str:
     """Resolve the volume-relative destination for a directory import."""
-    if not dest_is_dir:
+    if not dest_is_dir or source_has_slash:
         return rel
     return resolve_import_file_rel(rel, basename, dest_is_dir=True)
 
 
-def resolve_export_dir_host(host: Path, volume_rel: str, *, dest_is_dir: bool) -> Path:
+def resolve_export_dir_host(
+    host: Path, volume_rel: str, *, dest_is_dir: bool, source_has_slash: bool
+) -> Path:
     """Resolve the host destination for a directory export.
 
-    A trailing slash nests the source under its basename; exporting the volume
-    root has no basename, so its contents go into the destination directly.
+    A destination slash nests the source unless it has a trailing slash.
+    The volume root has no basename, so its contents go directly to the target.
     """
-    if not dest_is_dir or volume_rel == ".":
+    if not dest_is_dir or source_has_slash or volume_rel == ".":
         return host
     return host / posixpath.basename(volume_rel)
 
@@ -687,7 +696,10 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(1)
 
         rel = resolve_import_dir_rel(
-            rel, host_path.name, dest_is_dir=volume_path_is_explicit_dir
+            rel,
+            host_path.name,
+            dest_is_dir=volume_path_is_explicit_dir,
+            source_has_slash=host_path_is_explicit_dir,
         )
 
         if docker_volume_exists(docker_volume) and volume_path_is_file(docker_volume, rel):
@@ -802,7 +814,10 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     host_path = resolve_export_dir_host(
-        host_path, rel, dest_is_dir=host_path_is_explicit_dir
+        host_path,
+        rel,
+        dest_is_dir=host_path_is_explicit_dir,
+        source_has_slash=volume_path_is_explicit_dir,
     )
 
     loc = f"{service}:{volume_key}:{rel}"

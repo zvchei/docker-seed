@@ -249,9 +249,13 @@ Named volumes persist even when a service is not running. `transfer` copies a ho
 # Directory as directory — contents of ./dir become volume path dir/
 transfer ./dir service:volume:dir
 
-# Directory into directory — trailing / places ./dir inside as dest/dir/
+# Directory into directory — places ./dir inside as dest/dir/
 transfer ./dir service:volume:dest/
 transfer service:volume:dir ./dest/
+
+# Directory contents into directory — source / selects dest/ itself
+transfer ./dir/ service:volume:dest/
+transfer service:volume:dir/ ./dest/
 
 # File as file — exact path (rename OK)
 transfer ./file.ext service:volume:file.ext
@@ -266,7 +270,7 @@ The spec is `<service>:<volume>[:<path>]`. `volume` is the Compose key (`root`, 
 
 For files, destinations follow cp/rsync rules: if the destination exists as a directory (or is the volume root on import), the file is placed inside it under the same basename; otherwise the path is the destination file (parent directories are created as needed). A trailing slash forces directory semantics (e.g. `service:volume:dest/` → `dest/<basename>`).
 
-For directories, a destination ending with `/` receives the source directory under its own name (`dest/<basename>/`), creating `dest/` if needed; without the slash, the source's contents become the destination path. Only that nested directory is replaced on overwrite — other entries in `dest/` are left alone.
+For directories, a destination ending with `/` receives the source directory under its own name (`dest/<basename>/`), unless the source also ends with `/`, in which case its contents go directly into `dest/`. Without a destination slash, the source's contents become the exact destination path regardless of the source slash. The resolved target is replaced on overwrite, not merged: when copying contents directly into `dest/`, existing contents of `dest/` are removed; when nesting, other entries in `dest/` are left alone. Exporting the volume root always copies its contents directly into the destination.
 
 If the target already exists, the script says so and asks before overwriting (`--force` skips the prompt). Import creates the named volume if it does not exist yet; export fails if the volume or internal path is missing. On import, the transferred files and any directories created for them (including the root of a volume the import creates) are owned by `CONTAINER_USER_ID`.
 

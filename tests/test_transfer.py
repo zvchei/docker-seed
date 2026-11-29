@@ -1,6 +1,9 @@
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import transfer
 
@@ -217,19 +220,25 @@ class ResolveImportFileRelTests(unittest.TestCase):
 class ResolveImportDirRelTests(unittest.TestCase):
     def test_contents_become_dest_without_slash(self) -> None:
         self.assertEqual(
-            transfer.resolve_import_dir_rel("dest", "dir", dest_is_dir=False),
+            transfer.resolve_import_dir_rel(
+                "dest", "dir", dest_is_dir=False, source_has_slash=False
+            ),
             "dest",
         )
 
     def test_trailing_slash_nests_basename(self) -> None:
         self.assertEqual(
-            transfer.resolve_import_dir_rel("dest", "dir", dest_is_dir=True),
+            transfer.resolve_import_dir_rel(
+                "dest", "dir", dest_is_dir=True, source_has_slash=False
+            ),
             "dest/dir",
         )
 
     def test_volume_root_without_slash(self) -> None:
         self.assertEqual(
-            transfer.resolve_import_dir_rel(".", "dir", dest_is_dir=False),
+            transfer.resolve_import_dir_rel(
+                ".", "dir", dest_is_dir=False, source_has_slash=False
+            ),
             ".",
         )
 
@@ -238,23 +247,117 @@ class ResolveExportDirHostTests(unittest.TestCase):
     def test_contents_become_dest_without_slash(self) -> None:
         dest = Path("/tmp/out")
         self.assertEqual(
-            transfer.resolve_export_dir_host(dest, "a/solidify", dest_is_dir=False),
+            transfer.resolve_export_dir_host(
+                dest, "a/solidify", dest_is_dir=False, source_has_slash=False
+            ),
             dest,
         )
 
     def test_trailing_slash_nests_basename(self) -> None:
         dest = Path("/tmp/out")
         self.assertEqual(
-            transfer.resolve_export_dir_host(dest, "a/solidify", dest_is_dir=True),
+            transfer.resolve_export_dir_host(
+                dest, "a/solidify", dest_is_dir=True, source_has_slash=False
+            ),
             dest / "solidify",
         )
 
     def test_volume_root_has_no_basename(self) -> None:
         dest = Path("/tmp/out")
         self.assertEqual(
-            transfer.resolve_export_dir_host(dest, ".", dest_is_dir=True),
+            transfer.resolve_export_dir_host(
+                dest, ".", dest_is_dir=True, source_has_slash=False
+            ),
             dest,
         )
+
+
+class DirectoryTransferSlashTests(unittest.TestCase):
+    def test_import_resolves_and_confirms_actual_target(self) -> None:
+        for source_slash in (False, True):
+            for dest_slash in (False, True):
+                with self.subTest(source_slash=source_slash, dest_slash=dest_slash):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        source = root / "to-do-project"
+                        source.mkdir()
+                        service = root / "services" / "default"
+                        service.mkdir(parents=True)
+                        (service / "docker-compose.yaml").write_text(
+                            "services:\n  default:\n    volumes:\n"
+                            "      - root:/home/user\n"
+                        )
+                        (root / ".env").write_text("CONTAINER_USER_ID=1000\n")
+                        host_arg = str(source) + ("/" if source_slash else "")
+                        spec = "default:root:/home/user/to-do" + (
+                            "/" if dest_slash else ""
+                        )
+                        expected = (
+                            "to-do/to-do-project"
+                            if dest_slash and not source_slash
+                            else "to-do"
+                        )
+                        with (
+                            patch.object(transfer, "WORK_DIR", root),
+                            patch.object(transfer, "SERVICES_DIR", root / "services"),
+                            patch.object(transfer, "ENV_FILE", root / ".env"),
+                            patch.object(transfer, "COMPOSE_FILE", root / "docker-compose.yaml"),
+                            patch.object(transfer, "require_docker"),
+                            patch.object(transfer, "running_services", return_value=set()),
+                            patch.object(transfer, "docker_volume_exists", return_value=True),
+                            patch.object(transfer, "volume_path_is_file", return_value=False),
+                            patch.object(transfer, "volume_target_exists", return_value=True),
+                            patch.object(transfer, "confirm_overwrite") as confirm,
+                            patch.object(transfer, "run_transfer") as run,
+                            contextlib.redirect_stdout(io.StringIO()),
+                        ):
+                            transfer.main([host_arg, spec])
+                        confirm.assert_called_once_with(
+                            f"default:root:{expected}", volume_root=False, force=False
+                        )
+                        self.assertEqual(run.call_args.kwargs["rel"], expected)
+                        self.assertEqual(run.call_args.kwargs["host_mount"], source)
+                        self.assertTrue(run.call_args.kwargs["overwrite"])
+
+    def test_export_resolves_and_confirms_actual_target(self) -> None:
+        for source_slash in (False, True):
+            for dest_slash in (False, True):
+                with self.subTest(source_slash=source_slash, dest_slash=dest_slash):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        service = root / "services" / "default"
+                        service.mkdir(parents=True)
+                        (service / "docker-compose.yaml").write_text(
+                            "services:\n  default:\n    volumes:\n"
+                            "      - root:/home/user\n"
+                        )
+                        (root / ".env").write_text("CONTAINER_USER_ID=1000\n")
+                        dest = root / "dest"
+                        (dest / "source").mkdir(parents=True)
+                        spec = "default:root:source" + ("/" if source_slash else "")
+                        host_arg = str(dest) + ("/" if dest_slash else "")
+                        expected = dest / "source" if dest_slash and not source_slash else dest
+                        with (
+                            patch.object(transfer, "WORK_DIR", root),
+                            patch.object(transfer, "SERVICES_DIR", root / "services"),
+                            patch.object(transfer, "ENV_FILE", root / ".env"),
+                            patch.object(transfer, "COMPOSE_FILE", root / "docker-compose.yaml"),
+                            patch.object(transfer, "require_docker"),
+                            patch.object(transfer, "running_services", return_value=set()),
+                            patch.object(transfer, "docker_volume_exists", return_value=True),
+                            patch.object(transfer, "volume_path_is_file", return_value=False),
+                            patch.object(transfer, "volume_path_is_dir", return_value=True),
+                            patch.object(transfer, "confirm_overwrite") as confirm,
+                            patch.object(transfer, "run_transfer") as run,
+                            contextlib.redirect_stdout(io.StringIO()),
+                        ):
+                            transfer.main([spec, host_arg])
+                        confirm.assert_called_once_with(
+                            str(expected), volume_root=False, force=False
+                        )
+                        self.assertEqual(run.call_args.kwargs["rel"], "source")
+                        self.assertEqual(run.call_args.kwargs["host_mount"], expected)
+                        self.assertTrue(run.call_args.kwargs["overwrite"])
 
 
 class ResolveExportFileHostTests(unittest.TestCase):
